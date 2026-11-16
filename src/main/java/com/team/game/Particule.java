@@ -191,6 +191,15 @@ public class Particule
         return accelerationDerniereFrame;
     }
 
+    /**
+     * Permet à une sous-classe (CorpsRigide) qui redéfinit integrer de
+     * renseigner l'accélération de la dernière frame.
+     */
+    protected void setAccelerationDerniereFrame(Vecteur3D acceleration)
+    {
+        this.accelerationDerniereFrame = acceleration;
+    }
+
     public double getDamping()
     {
         return damping;
