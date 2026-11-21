@@ -1,30 +1,55 @@
 // Phase 3 - Tir de boîtes : corps rigides et rotation.
 //
 // Convention d'axes : celle de Processing. x vers la droite, y vers le BAS,
-// z vers l'observateur. La gravité du moteur est donc en +y.
+// z vers l'observateur. La gravité est donc en +y.
 //
-// Étape 1 : une boîte (CorpsRigide) qui tourne. Le dessin utilise la matrice
-// de transformation calculée par le moteur (quaternion -> Matrix3 -> Matrix4).
+// Étape 2 : lisibilité du mouvement.
+//   - centre de masse visible (sphère jaune, dessinée par-dessus la boîte)
+//   - axes locaux de la boîte (x rouge, y vert, z bleu)
+//   - faces de couleurs différentes, boîte semi-transparente
+//   - point d'application de la force (rouge) et flèche de la force
+//   - trace de la trajectoire du centre de masse
+//   - caméra orbitale (glisser la souris, molette pour zoomer)
+//
+// ESPACE lance la boîte : une force est appliquée pendant 0,1 s en un point
+// de la boîte qui n'est pas le centre de masse. R réinitialise.
 
 import com.team.game.Vecteur3D;
-import com.team.game.Quaternion;
 import com.team.game.CorpsRigide;
 import com.team.game.Matrix3;
 import com.team.game.Matrix4;
 import com.team.game.TenseursInertie;
+import java.util.ArrayList;
 
 // Pas de simulation fixe, indépendant du nombre d'images par seconde.
 final double PAS = 1.0 / 240.0;
 double accumulateur = 0;
 int dernierTemps;
 
-// Dimensions de la boîte (pixels) et masse conventionnelle.
+// Boîte (pixels) et masse conventionnelle.
 final float LARGEUR = 160;
 final float HAUTEUR = 70;
 final float PROFONDEUR = 40;
 final double MASSE = 1;
 
+// Monde. Le sol est provisoire : la collision n'est pas demandée en phase 3.
+final double GRAVITE = 300;
+final float SOL = 560;
+
+// Poussée de lancement : force constante pendant DUREE_POUSSEE secondes.
+final double DUREE_POUSSEE = 0.1;
+Vecteur3D forceLancement = new Vecteur3D(1000, -3500, 0);
+Vecteur3D pointForceLocal = new Vecteur3D(60, -25, 15);
+
 CorpsRigide boite;
+boolean lancee;
+double poussee;
+ArrayList<PVector> trace = new ArrayList<PVector>();
+
+// Caméra orbitale autour du centre de la scène.
+float azimut = 0.5;
+float elevation = 0.25;
+float distanceCamera = 1100;
 
 void settings() {
   size(1100, 700, P3D);
@@ -39,61 +64,234 @@ void setup() {
 
 void reinitialiser() {
   Matrix3 tenseur = TenseursInertie.boite(MASSE, LARGEUR, HAUTEUR, PROFONDEUR);
-  boite = new CorpsRigide(new Vecteur3D(width / 2.0, height / 2.0, 0), MASSE, tenseur);
-  // Vitesse angulaire initiale (rad/s) autour d'un axe oblique.
-  boite.setVitesseAngulaire(new Vecteur3D(1.2, 2.0, 0.8));
-  // Sans amortissement pour bien voir la rotation conservée.
+  boite = new CorpsRigide(new Vecteur3D(width / 2.0 - 250, SOL - 60, 0), MASSE, tenseur);
   boite.setDampingAngulaire(1.0);
+  lancee = false;
+  poussee = 0;
+  trace.clear();
+}
+
+void lancer() {
+  if (!lancee) {
+    lancee = true;
+    poussee = DUREE_POUSSEE;
+  }
 }
 
 void draw() {
   avancerSimulation();
 
   background(24);
+  placerCamera();
   lights();
 
+  dessinerSol();
+  dessinerTrace();
   dessinerBoite(boite);
+  dessinerPointEtFleche(boite);
+  dessinerCentreDeMasse(boite);
 
-  fill(255);
-  textSize(14);
-  hint(DISABLE_DEPTH_TEST);
-  text("Orientation q = " + boite.getOrientation(), 20, 30);
-  text("omega = " + boite.getVitesseAngulaire(), 20, 50);
-  text("R pour réinitialiser", 20, 70);
-  hint(ENABLE_DEPTH_TEST);
+  dessinerHud();
 }
+
+// ---------- SIMULATION ----------
 
 // Temps réel accumulé, sous-pas fixes. Après une pause longue, 0,1 s simulée au plus.
 void avancerSimulation() {
   int maintenant = millis();
   double dt = Math.min((maintenant - dernierTemps) / 1000.0, 0.1);
   dernierTemps = maintenant;
+  if (!lancee || enAttente()) {
+    return;
+  }
   accumulateur += dt;
-  while (accumulateur >= PAS) {
+  while (accumulateur >= PAS && !enAttente()) {
+    // Gravité : appliquée au centre de masse, donc sans couple.
+    boite.ajouterForce(new Vecteur3D(0, GRAVITE * MASSE, 0));
+    // Poussée : force hors du centre de masse, donc avec couple.
+    if (poussee > 0) {
+      boite.ajouterForceAuPointLocal(forceLancement, pointForceLocal);
+      poussee -= PAS;
+    }
     boite.integrer(PAS);
     accumulateur -= PAS;
   }
+  trace.add(vecteurVersPVector(boite.getPosition()));
+  if (trace.size() > 900) {
+    trace.remove(0);
+  }
+}
+
+// La boîte s'arrête une fois au sol (provisoire).
+boolean enAttente() {
+  return poussee <= 0 && boite.getPosition().getY() > SOL - HAUTEUR / 2
+    && boite.getVitesse().getY() > 0;
+}
+
+// ---------- CAMÉRA ----------
+
+void placerCamera() {
+  float cibleX = width / 2.0;
+  float cibleY = height / 2.0;
+  float cibleZ = 0;
+  float x = cibleX + distanceCamera * cos(elevation) * sin(azimut);
+  float y = cibleY - distanceCamera * sin(elevation);
+  float z = cibleZ + distanceCamera * cos(elevation) * cos(azimut);
+  camera(x, y, z, cibleX, cibleY, cibleZ, 0, 1, 0);
+  perspective(PI / 3.0, (float) width / height, 10, 5000);
+}
+
+void mouseDragged() {
+  azimut -= (mouseX - pmouseX) * 0.01;
+  elevation = constrain(elevation + (mouseY - pmouseY) * 0.01, -0.2, 1.4);
+}
+
+void mouseWheel(MouseEvent e) {
+  distanceCamera = constrain(distanceCamera + e.getCount() * 40, 400, 2500);
+}
+
+// ---------- DESSIN ----------
+
+void dessinerSol() {
+  stroke(70);
+  strokeWeight(1);
+  for (int i = -1000; i <= 2000; i += 100) {
+    line(i, SOL, -800, i, SOL, 800);
+  }
+  for (int k = -800; k <= 800; k += 100) {
+    line(-1000, SOL, k, 2000, SOL, k);
+  }
+}
+
+void dessinerTrace() {
+  stroke(255, 220, 0, 160);
+  strokeWeight(2);
+  noFill();
+  beginShape();
+  for (PVector p : trace) {
+    vertex(p.x, p.y, p.z);
+  }
+  endShape();
+  strokeWeight(1);
 }
 
 // Place le repère de Processing dans le repère objet du corps rigide, avec la
-// matrice du moteur, puis dessine la boîte centrée à l'origine.
-void dessinerBoite(CorpsRigide c) {
+// matrice du moteur (quaternion -> Matrix3 -> Matrix4).
+void appliquerTransformation(CorpsRigide c) {
   Matrix4 m = c.getTransformation();
-  pushMatrix();
   applyMatrix(
     (float) m.get(0, 0), (float) m.get(0, 1), (float) m.get(0, 2), (float) m.get(0, 3),
     (float) m.get(1, 0), (float) m.get(1, 1), (float) m.get(1, 2), (float) m.get(1, 3),
     (float) m.get(2, 0), (float) m.get(2, 1), (float) m.get(2, 2), (float) m.get(2, 3),
     0, 0, 0, 1
   );
-  fill(80, 160, 230);
-  stroke(255);
-  box(LARGEUR, HAUTEUR, PROFONDEUR);
+}
+
+void dessinerBoite(CorpsRigide c) {
+  pushMatrix();
+  appliquerTransformation(c);
+
+  float a = LARGEUR / 2, b = HAUTEUR / 2, p = PROFONDEUR / 2;
+  stroke(255, 180);
+  strokeWeight(1);
+  // Une couleur par face, semi-transparente pour voir le centre de masse.
+  face(color(230, 80, 80, 150), -a, -b, p, a, -b, p, a, b, p, -a, b, p);       // +z
+  face(color(130, 40, 40, 150), -a, -b, -p, -a, b, -p, a, b, -p, a, -b, -p);   // -z
+  face(color(80, 200, 90, 150), a, -b, -p, a, b, -p, a, b, p, a, -b, p);       // +x
+  face(color(40, 110, 50, 150), -a, -b, -p, -a, -b, p, -a, b, p, -a, b, -p);   // -x
+  face(color(80, 130, 240, 150), -a, b, -p, -a, b, p, a, b, p, a, b, -p);      // +y
+  face(color(40, 70, 130, 150), -a, -b, -p, a, -b, -p, a, -b, p, -a, -b, p);   // -y
+
+  // Axes locaux : x rouge, y vert, z bleu.
+  strokeWeight(3);
+  stroke(255, 60, 60);
+  line(0, 0, 0, 110, 0, 0);
+  stroke(60, 255, 60);
+  line(0, 0, 0, 0, 110, 0);
+  stroke(80, 140, 255);
+  line(0, 0, 0, 0, 0, 110);
+  strokeWeight(1);
+
   popMatrix();
+}
+
+void face(color c, float x1, float y1, float z1, float x2, float y2, float z2,
+          float x3, float y3, float z3, float x4, float y4, float z4) {
+  fill(c);
+  beginShape(QUADS);
+  vertex(x1, y1, z1);
+  vertex(x2, y2, z2);
+  vertex(x3, y3, z3);
+  vertex(x4, y4, z4);
+  endShape();
+}
+
+// Point d'application de la force (qui tourne avec la boîte) et flèche de la force.
+void dessinerPointEtFleche(CorpsRigide c) {
+  Vecteur3D pointMonde = c.pointLocalVersMonde(pointForceLocal);
+  float px = (float) pointMonde.getX();
+  float py = (float) pointMonde.getY();
+  float pz = (float) pointMonde.getZ();
+
+  hint(DISABLE_DEPTH_TEST);
+  noStroke();
+  fill(255, 60, 60);
+  pushMatrix();
+  translate(px, py, pz);
+  sphere(7);
+  popMatrix();
+
+  // La flèche n'est montrée qu'avant le lancer et pendant la poussée.
+  if (!lancee || poussee > 0) {
+    float echelle = 0.05;
+    float fx = (float) forceLancement.getX() * echelle;
+    float fy = (float) forceLancement.getY() * echelle;
+    float fz = (float) forceLancement.getZ() * echelle;
+    stroke(255, 60, 60);
+    strokeWeight(4);
+    line(px - fx, py - fy, pz - fz, px, py, pz);
+    strokeWeight(1);
+  }
+  hint(ENABLE_DEPTH_TEST);
+}
+
+// Le centre de masse est dessiné par-dessus tout : toujours visible.
+void dessinerCentreDeMasse(CorpsRigide c) {
+  hint(DISABLE_DEPTH_TEST);
+  noStroke();
+  fill(255, 230, 0);
+  pushMatrix();
+  translate((float) c.getPosition().getX(), (float) c.getPosition().getY(),
+            (float) c.getPosition().getZ());
+  sphere(10);
+  popMatrix();
+  hint(ENABLE_DEPTH_TEST);
+}
+
+void dessinerHud() {
+  camera();
+  noLights();
+  hint(DISABLE_DEPTH_TEST);
+  fill(255);
+  textSize(14);
+  text("ESPACE : lancer   R : réinitialiser   souris : orbite   molette : zoom", 20, 25);
+  text("Orientation q = " + boite.getOrientation(), 20, 50);
+  text("omega = " + boite.getVitesseAngulaire(), 20, 70);
+  fill(255, 230, 0);
+  text("Jaune : centre de masse", 20, height - 50);
+  fill(255, 60, 60);
+  text("Rouge : point d'application de la force", 20, height - 30);
+  hint(ENABLE_DEPTH_TEST);
+}
+
+PVector vecteurVersPVector(Vecteur3D v) {
+  return new PVector((float) v.getX(), (float) v.getY(), (float) v.getZ());
 }
 
 void keyPressed() {
   if (key == 'r' || key == 'R') {
     reinitialiser();
+  } else if (key == ' ') {
+    lancer();
   }
 }
