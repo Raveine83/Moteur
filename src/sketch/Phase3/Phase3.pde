@@ -38,8 +38,13 @@ final float SOL = 560;
 
 // Poussée de lancement : force constante pendant DUREE_POUSSEE secondes.
 final double DUREE_POUSSEE = 0.1;
-Vecteur3D forceLancement = new Vecteur3D(1000, -3500, 0);
+Vecteur3D forceLancement = new Vecteur3D();
 Vecteur3D pointForceLocal = new Vecteur3D(60, -25, 15);
+
+// Paramètres réglés par le joueur avant le tir.
+float directionTir = 0;        // angle horizontal (rad), 0 = vers +x
+float elevationTir = 0.95;     // angle vers le haut (rad)
+float puissance = 4000;        // intensité de la force (px/s^2 pour une masse de 1)
 
 CorpsRigide boite;
 boolean lancee;
@@ -71,14 +76,28 @@ void reinitialiser() {
   trace.clear();
 }
 
+// Force de lancement construite à partir de la direction, de l'élévation et
+// de la puissance. L'axe y pointe vers le bas : "vers le haut" est -y.
+void recalculerForce() {
+  forceLancement = new Vecteur3D(
+    puissance * cos(elevationTir) * cos(directionTir),
+    -puissance * sin(elevationTir),
+    puissance * cos(elevationTir) * sin(directionTir)
+  );
+}
+
 void lancer() {
   if (!lancee) {
+    recalculerForce();
     lancee = true;
     poussee = DUREE_POUSSEE;
   }
 }
 
 void draw() {
+  if (!lancee) {
+    recalculerForce();
+  }
   avancerSimulation();
 
   background(24);
@@ -87,6 +106,9 @@ void draw() {
 
   dessinerSol();
   dessinerTrace();
+  if (!lancee) {
+    dessinerPrevision();
+  }
   dessinerBoite(boite);
   dessinerPointEtFleche(boite);
   dessinerCentreDeMasse(boite);
@@ -161,6 +183,29 @@ void dessinerSol() {
   for (int k = -800; k <= 800; k += 100) {
     line(-1000, SOL, k, 2000, SOL, k);
   }
+}
+
+// Prévision de la parabole du centre de masse. La vitesse de départ est
+// l'impulsion F * duree / m : elle ne dépend PAS du point d'application,
+// seule la rotation en dépend.
+void dessinerPrevision() {
+  Vecteur3D v0 = forceLancement.fois(DUREE_POUSSEE / MASSE);
+  Vecteur3D p0 = boite.getPosition();
+  stroke(255, 255, 255, 120);
+  strokeWeight(2);
+  noFill();
+  beginShape();
+  for (float t = 0; t < 4; t += 0.05) {
+    float x = (float) (p0.getX() + v0.getX() * t);
+    float y = (float) (p0.getY() + v0.getY() * t + 0.5 * GRAVITE * t * t);
+    float z = (float) (p0.getZ() + v0.getZ() * t);
+    if (y > SOL) {
+      break;
+    }
+    vertex(x, y, z);
+  }
+  endShape();
+  strokeWeight(1);
 }
 
 void dessinerTrace() {
@@ -275,8 +320,17 @@ void dessinerHud() {
   fill(255);
   textSize(14);
   text("ESPACE : lancer   R : réinitialiser   souris : orbite   molette : zoom", 20, 25);
-  text("Orientation q = " + boite.getOrientation(), 20, 50);
-  text("omega = " + boite.getVitesseAngulaire(), 20, 70);
+  text("Flèches : direction / élévation   W-S : puissance   J-L, I-K, U-O : point d'application",
+    20, height - 70);
+  text("Direction : " + nf(degrees(directionTir), 0, 0) + "°   élévation : "
+    + nf(degrees(elevationTir), 0, 0) + "°   puissance : " + nf(puissance, 0, 0), 20, 50);
+  text("Point d'application (repère de la boîte) : " + pointForceLocal, 20, 70);
+  if (!lancee) {
+    // Couple de la poussée : tau = r x F (r = point - centre de masse).
+    text("Couple r x F = " + pointForceLocal.produitVectoriel(forceLancement), 20, 90);
+  }
+  text("Orientation q = " + boite.getOrientation(), 20, 110);
+  text("omega = " + boite.getVitesseAngulaire(), 20, 130);
   fill(255, 230, 0);
   text("Jaune : centre de masse", 20, height - 50);
   fill(255, 60, 60);
@@ -291,7 +345,52 @@ PVector vecteurVersPVector(Vecteur3D v) {
 void keyPressed() {
   if (key == 'r' || key == 'R') {
     reinitialiser();
-  } else if (key == ' ') {
-    lancer();
+    return;
   }
+  if (key == ' ') {
+    lancer();
+    return;
+  }
+  // Les réglages ne changent plus une fois la boîte lancée.
+  if (lancee) {
+    return;
+  }
+  if (key == CODED) {
+    if (keyCode == LEFT) {
+      directionTir -= 0.05;
+    } else if (keyCode == RIGHT) {
+      directionTir += 0.05;
+    } else if (keyCode == UP) {
+      elevationTir = constrain(elevationTir + 0.03, 0.1, 1.45);
+    } else if (keyCode == DOWN) {
+      elevationTir = constrain(elevationTir - 0.03, 0.1, 1.45);
+    }
+    return;
+  }
+  char k = Character.toLowerCase(key);
+  if (k == 'w') {
+    puissance = constrain(puissance + 200, 1000, 8000);
+  } else if (k == 's') {
+    puissance = constrain(puissance - 200, 1000, 8000);
+  } else {
+    deplacerPoint(k);
+  }
+}
+
+// Déplace le point d'application dans la boîte (repère de l'objet), par pas
+// de 5 pixels, sans sortir de la boîte.
+void deplacerPoint(char k) {
+  double x = pointForceLocal.getX();
+  double y = pointForceLocal.getY();
+  double z = pointForceLocal.getZ();
+  if (k == 'j') x -= 5;
+  if (k == 'l') x += 5;
+  if (k == 'i') y -= 5;
+  if (k == 'k') y += 5;
+  if (k == 'u') z -= 5;
+  if (k == 'o') z += 5;
+  x = Math.max(-LARGEUR / 2, Math.min(LARGEUR / 2, x));
+  y = Math.max(-HAUTEUR / 2, Math.min(HAUTEUR / 2, y));
+  z = Math.max(-PROFONDEUR / 2, Math.min(PROFONDEUR / 2, z));
+  pointForceLocal = new Vecteur3D(x, y, z);
 }
