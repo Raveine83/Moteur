@@ -1,8 +1,12 @@
-# Moteur physique — Phase 2
+# Moteur physique — Phases 1 à 3
 
 Projet de moteur physique en Java réalisé par l’équipe **Sonic**, dans le cadre du cours **8INF935** à l’UQAC.
 
-Cette phase ajoute les générateurs de forces, les ressorts, les contraintes et la résolution des collisions par impulsions. Le moteur est utilisé dans un jeu de blob : un ensemble de particules reliées qui peut se déformer, se séparer et fusionner.
+- **Phase 1** : particules, intégrateur d’Euler et jeu de tir balistique (`src/sketch/Jeu`).
+- **Phase 2** : générateurs de forces, ressorts, contraintes et collisions par impulsions, utilisés dans un jeu de blob (`src/sketch/Blob`).
+- **Phase 3** : physique rotationnelle (quaternions, matrices, tenseur d’inertie, corps rigides) et jeu de tir de boîtes en 3D (`src/sketch/Phase3`). La section « Phase 3 » ci-dessous la décrit.
+
+La suite de ce document décrit surtout la phase 2.
 
 ## Technologies
 
@@ -130,13 +134,62 @@ Le saut applique une impulsion `J = m Δv` avec un changement de vitesse vertica
 
 Les seuils de recrutement, le délai d’activation des plaques et les conditions de victoire sont des règles de jeu.
 
+## Phase 3 : corps rigides et rotation
+
+### Lancer le jeu
+
+```powershell
+mvn package
+```
+
+Puis ouvrir `src/sketch/Phase3/Phase3.pde` dans Processing 4 et cliquer sur **Run**. Le build Maven copie le moteur dans `src/sketch/Phase3/code/`. Un export Windows se trouve dans `release/Sonic/Application/` (`Phase3.exe`) après un export Processing.
+
+### Principe du jeu
+
+On lance une boîte (cube, planche ou barre) vers des cibles posées au sol. La force de lancement s’applique en un point choisi de la boîte, **hors du centre de masse** : elle produit alors un couple `τ = r × F`, donc une rotation. À l’atterrissage, le score dépend de la distance à la cible et de la face de la boîte tournée vers le sol (bonus de 50 points si elle correspond à la couleur de la cible). Une partie compte 5 essais. Les collisions ne sont pas gérées : l’atterrissage est détecté quand le centre de masse atteint le sol.
+
+### Commandes
+
+| Touche ou action | Effet |
+|---|---|
+| Flèches gauche / droite | Direction horizontale du tir |
+| Flèches haut / bas | Élévation du tir |
+| W / S | Puissance de la force |
+| J / L, I / K, U / O | Déplacer le point d’application (axes x, y, z de la boîte) |
+| Espace | Lancer |
+| N | Tir suivant |
+| R | Nouvelle partie (score et essais remis à zéro) |
+| 1, 2, 3 | Cube, planche, barre |
+| C | Boîte grise de référence : même force appliquée au centre de masse (même trajectoire, aucune rotation) |
+| G | Terme gyroscopique `−ω × (Jω)` (avant le tir) |
+| M | Ralenti ×0,25 |
+| P | Panneau : quaternion, matrice de rotation, tenseur d’inertie dans le monde |
+| Souris (glisser) / molette | Orbite et zoom de la caméra |
+
+Indications visuelles : sphère jaune = centre de masse, point rouge = point d’application de la force, axes rouge/vert/bleu = axes locaux x/y/z de la boîte, ligne blanche = trajectoire prévue, ligne jaune = trajectoire réelle. Les axes suivent la convention de Processing : y vers le bas, gravité en +y.
+
+### Moteur rotationnel
+
+| Classe | Rôle |
+|---|---|
+| `Quaternion` | Orientation : produit de Hamilton, conjugué, inverse, rotation `q p q*`, exponentiation, SLERP, intégration `q ← q + ½ [0, ω] q dt` |
+| `Matrix3`, `Matrix4` | Rotation, tenseurs d’inertie (3×3) et transformation affine (3×4, ligne `(0,0,0,1)` implicite) |
+| `TenseursInertie` | Tenseurs des solides usuels et théorème des axes parallèles |
+| `CorpsRigide` | Particule avec orientation, vitesse angulaire, accumulateur de couples et intégrateur complet |
+
+Chaque pas de temps : `a = ΣF / m`, `α = J⁻¹ τ` (avec `J⁻¹ = R J⁻¹ₗₒc Rᵀ`, recalculé avec l’orientation), mise à jour de la position, de l’orientation, de `v` et de `ω`, puis vidage des accumulateurs. Le terme gyroscopique est désactivé par défaut (conforme au cours) et activable avec `G`.
+
+### Limites
+
+Euler explicite : une dérive d’énergie est possible, surtout avec le terme gyroscopique, et le quaternion est renormalisé à chaque pas. Aucune collision entre corps rigides, seulement un sol approximatif. Les objets sont des boîtes homogènes.
+
 ## Tests
 
 ```powershell
 mvn test
 ```
 
-La suite comprend **152 tests** au dernier lancement vérifié. Elle couvre les forces, les ressorts, les contacts, les contraintes, la séparation/fusion, le saut et un parcours complet du niveau jusqu’à la victoire.
+La suite comprend **267 tests** au dernier lancement vérifié. Elle couvre les forces, les ressorts, les contacts, les contraintes, la séparation/fusion, le saut et un parcours complet du niveau jusqu’à la victoire.
 
 Les tests de rendu produisent les images des neuf scènes dans `target/verification-visuelle/`. Les rapports JUnit sont disponibles dans `target/surefire-reports/`.
 
@@ -151,9 +204,9 @@ Moteur/
 │   ├── test/java/com/team/game/   # Tests JUnit
 │   └── sketch/
 │       ├── Blob/                 # Jeu de la phase 2
-│       └── Jeu/                  # Jeu balistique de la phase 1
+│       ├── Jeu/                  # Jeu balistique de la phase 1
+│       └── Phase3/               # Jeu de tir de boîtes (phase 3)
 ├── Docs/                         # Présentation et vidéo
-├── scripts/                      # Script d’export Windows
 ├── target/                       # Résultats Maven, ignorés par Git
 └── release/                      # Exports locaux, ignorés par Git
 ```
@@ -170,7 +223,7 @@ La présentation comporte **19 diapositives**, dont trois annexes mathématiques
 
 ## Préparer la remise
 
-Après `mvn package`, ouvrir le sketch `Blob` dans Processing et utiliser **Fichier > Exporter l’application**, puis choisir Windows.
+Après `mvn package`, ouvrir le sketch `Phase3` dans Processing et utiliser **Fichier > Exporter l’application**, puis choisir Windows. En ligne de commande, le même export se fait avec la CLI de Processing 4 (`--export --variant=windows-amd64`) vers `release/Sonic/Application`.
 
 Assembler ensuite le dossier de l’équipe :
 
