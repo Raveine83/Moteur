@@ -26,11 +26,22 @@ final double PAS = 1.0 / 240.0;
 double accumulateur = 0;
 int dernierTemps;
 
-// Boîte (pixels) et masse conventionnelle.
-final float LARGEUR = 160;
-final float HAUTEUR = 70;
-final float PROFONDEUR = 40;
-final double MASSE = 1;
+// Objets disponibles : nom, largeur (x), hauteur (y), profondeur (z), masse.
+// Dimensions en pixels, masse conventionnelle. Le tenseur d'inertie vient de
+// TenseursInertie.boite : même poussée, mais rotations très différentes.
+final String[] NOMS = { "Cube", "Planche", "Barre" };
+final float[][] DIMENSIONS = {
+  { 90, 90, 90 },
+  { 200, 20, 110 },
+  { 260, 30, 30 }
+};
+final double[] MASSES = { 1, 1, 2 };
+
+int objetCourant = 0;
+float largeur = 90;
+float hauteur = 90;
+float profondeur = 90;
+double masse = 1;
 
 // Monde. Le sol est provisoire : la collision n'est pas demandée en phase 3.
 final double GRAVITE = 300;
@@ -63,13 +74,36 @@ void settings() {
 void setup() {
   surface.setTitle("Phase 3 - Corps rigides");
   frameRate(60);
-  reinitialiser();
+  choisirObjet(0);
   dernierTemps = millis();
 }
 
+// Change d'objet : le point d'application revient à un coin de la nouvelle
+// boîte (proportionnel à ses dimensions), puis la scène est réinitialisée.
+void choisirObjet(int indice) {
+  objetCourant = indice;
+  float[] d = DIMENSIONS[indice];
+  pointForceLocal = new Vecteur3D(d[0] * 0.375, -d[1] * 0.35, d[2] * 0.375);
+  reinitialiser();
+}
+
+// Borne un point à l'intérieur de la boîte courante.
+Vecteur3D limiterAuxDimensions(double x, double y, double z) {
+  return new Vecteur3D(
+    Math.max(-largeur / 2, Math.min(largeur / 2, x)),
+    Math.max(-hauteur / 2, Math.min(hauteur / 2, y)),
+    Math.max(-profondeur / 2, Math.min(profondeur / 2, z))
+  );
+}
+
 void reinitialiser() {
-  Matrix3 tenseur = TenseursInertie.boite(MASSE, LARGEUR, HAUTEUR, PROFONDEUR);
-  boite = new CorpsRigide(new Vecteur3D(width / 2.0 - 250, SOL - 60, 0), MASSE, tenseur);
+  largeur = DIMENSIONS[objetCourant][0];
+  hauteur = DIMENSIONS[objetCourant][1];
+  profondeur = DIMENSIONS[objetCourant][2];
+  masse = MASSES[objetCourant];
+  Matrix3 tenseur = TenseursInertie.boite(masse, largeur, hauteur, profondeur);
+  boite = new CorpsRigide(
+    new Vecteur3D(width / 2.0 - 250, SOL - hauteur / 2 - 25, 0), masse, tenseur);
   boite.setDampingAngulaire(1.0);
   lancee = false;
   poussee = 0;
@@ -129,7 +163,7 @@ void avancerSimulation() {
   accumulateur += dt;
   while (accumulateur >= PAS && !enAttente()) {
     // Gravité : appliquée au centre de masse, donc sans couple.
-    boite.ajouterForce(new Vecteur3D(0, GRAVITE * MASSE, 0));
+    boite.ajouterForce(new Vecteur3D(0, GRAVITE * masse, 0));
     // Poussée : force hors du centre de masse, donc avec couple.
     if (poussee > 0) {
       boite.ajouterForceAuPointLocal(forceLancement, pointForceLocal);
@@ -146,7 +180,7 @@ void avancerSimulation() {
 
 // La boîte s'arrête une fois au sol (provisoire).
 boolean enAttente() {
-  return poussee <= 0 && boite.getPosition().getY() > SOL - HAUTEUR / 2
+  return poussee <= 0 && boite.getPosition().getY() > SOL - hauteur / 2
     && boite.getVitesse().getY() > 0;
 }
 
@@ -189,7 +223,7 @@ void dessinerSol() {
 // l'impulsion F * duree / m : elle ne dépend PAS du point d'application,
 // seule la rotation en dépend.
 void dessinerPrevision() {
-  Vecteur3D v0 = forceLancement.fois(DUREE_POUSSEE / MASSE);
+  Vecteur3D v0 = forceLancement.fois(DUREE_POUSSEE / masse);
   Vecteur3D p0 = boite.getPosition();
   stroke(255, 255, 255, 120);
   strokeWeight(2);
@@ -236,7 +270,7 @@ void dessinerBoite(CorpsRigide c) {
   pushMatrix();
   appliquerTransformation(c);
 
-  float a = LARGEUR / 2, b = HAUTEUR / 2, p = PROFONDEUR / 2;
+  float a = largeur / 2, b = hauteur / 2, p = profondeur / 2;
   stroke(255, 180);
   strokeWeight(1);
   // Une couleur par face, semi-transparente pour voir le centre de masse.
@@ -321,7 +355,8 @@ void dessinerHud() {
   textSize(14);
   text("ESPACE : lancer   R : réinitialiser   souris : orbite   molette : zoom", 20, 25);
   text("Flèches : direction / élévation   W-S : puissance   J-L, I-K, U-O : point d'application",
-    20, height - 70);
+    20, height - 90);
+  text("1 : cube   2 : planche   3 : barre", 20, height - 70);
   text("Direction : " + nf(degrees(directionTir), 0, 0) + "°   élévation : "
     + nf(degrees(elevationTir), 0, 0) + "°   puissance : " + nf(puissance, 0, 0), 20, 50);
   text("Point d'application (repère de la boîte) : " + pointForceLocal, 20, 70);
@@ -331,6 +366,13 @@ void dessinerHud() {
   }
   text("Orientation q = " + boite.getOrientation(), 20, 110);
   text("omega = " + boite.getVitesseAngulaire(), 20, 130);
+  // Objet courant : masse et moments d'inertie principaux (tenseur local, diagonal).
+  Matrix3 j = boite.getTenseurInertieLocal();
+  text("Objet : " + NOMS[objetCourant] + "   m = " + nf((float) masse, 0, 1)
+    + "   Jxx = " + nf((float) j.get(0, 0), 0, 0) + "   Jyy = " + nf((float) j.get(1, 1), 0, 0)
+    + "   Jzz = " + nf((float) j.get(2, 2), 0, 0), 20, 150);
+  text("Énergie cinétique = " + nf((float) boite.energieCinetique(), 0, 0)
+    + "   |L| = " + nf((float) boite.momentCinetique().norme(), 0, 0), 20, 170);
   fill(255, 230, 0);
   text("Jaune : centre de masse", 20, height - 50);
   fill(255, 60, 60);
@@ -349,6 +391,10 @@ void keyPressed() {
   }
   if (key == ' ') {
     lancer();
+    return;
+  }
+  if (key >= '1' && key <= '3') {
+    choisirObjet(key - '1');
     return;
   }
   // Les réglages ne changent plus une fois la boîte lancée.
@@ -389,8 +435,5 @@ void deplacerPoint(char k) {
   if (k == 'k') y += 5;
   if (k == 'u') z -= 5;
   if (k == 'o') z += 5;
-  x = Math.max(-LARGEUR / 2, Math.min(LARGEUR / 2, x));
-  y = Math.max(-HAUTEUR / 2, Math.min(HAUTEUR / 2, y));
-  z = Math.max(-PROFONDEUR / 2, Math.min(PROFONDEUR / 2, z));
-  pointForceLocal = new Vecteur3D(x, y, z);
+  pointForceLocal = limiterAuxDimensions(x, y, z);
 }
