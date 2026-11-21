@@ -77,6 +77,19 @@ int essaisRestants = ESSAIS_PAR_PARTIE;
 boolean atterri = false;
 String message = "Règle le tir puis appuie sur ESPACE.";
 
+// ---------- OUTILS PÉDAGOGIQUES ----------
+// C : boîte de référence, lancée avec la MÊME force mais appliquée au centre
+//     de masse (aucun couple) : même parabole, aucune rotation.
+// G : terme gyroscopique -omega x (J omega) (équation d'Euler).
+// M : ralenti (x0,25).   P : panneau quaternion / matrice de rotation.
+CorpsRigide boiteRef;
+boolean comparaison = false;
+boolean gyroscopique = false;
+boolean panneauMaths = false;
+boolean dessinReference = false;
+double echelleTemps = 1.0;
+final float DECALAGE_REFERENCE_Z = -170;
+
 CorpsRigide boite;
 boolean lancee;
 double poussee;
@@ -125,6 +138,13 @@ void reinitialiser() {
   boite = new CorpsRigide(
     new Vecteur3D(width / 2.0 - 250, SOL - hauteur / 2 - 25, 0), masse, tenseur);
   boite.setDampingAngulaire(1.0);
+  boite.setTermeGyroscopique(gyroscopique);
+  // Boîte de référence : même objet, décalée en z pour ne pas se superposer.
+  boiteRef = new CorpsRigide(
+    new Vecteur3D(width / 2.0 - 250, SOL - hauteur / 2 - 25, DECALAGE_REFERENCE_Z),
+    masse, tenseur);
+  boiteRef.setDampingAngulaire(1.0);
+  boiteRef.setTermeGyroscopique(gyroscopique);
   lancee = false;
   atterri = false;
   poussee = 0;
@@ -228,6 +248,12 @@ void draw() {
   if (!lancee) {
     dessinerPrevision();
   }
+  if (comparaison) {
+    dessinReference = true;
+    dessinerBoite(boiteRef);
+    dessinReference = false;
+    dessinerCentreDeMasse(boiteRef);
+  }
   dessinerBoite(boite);
   dessinerPointEtFleche(boite);
   dessinerCentreDeMasse(boite);
@@ -242,6 +268,7 @@ void avancerSimulation() {
   int maintenant = millis();
   double dt = Math.min((maintenant - dernierTemps) / 1000.0, 0.1);
   dernierTemps = maintenant;
+  dt *= echelleTemps;
   if (!lancee || enAttente()) {
     return;
   }
@@ -249,12 +276,16 @@ void avancerSimulation() {
   while (accumulateur >= PAS && !enAttente()) {
     // Gravité : appliquée au centre de masse, donc sans couple.
     boite.ajouterForce(new Vecteur3D(0, GRAVITE * masse, 0));
+    boiteRef.ajouterForce(new Vecteur3D(0, GRAVITE * masse, 0));
     // Poussée : force hors du centre de masse, donc avec couple.
     if (poussee > 0) {
       boite.ajouterForceAuPointLocal(forceLancement, pointForceLocal);
+      // Référence : la même force au centre de masse (couple nul).
+      boiteRef.ajouterForceAuPointLocal(forceLancement, new Vecteur3D());
       poussee -= PAS;
     }
     boite.integrer(PAS);
+    boiteRef.integrer(PAS);
     accumulateur -= PAS;
   }
   trace.add(vecteurVersPVector(boite.getPosition()));
@@ -402,7 +433,8 @@ void dessinerBoite(CorpsRigide c) {
 
 void face(color c, float x1, float y1, float z1, float x2, float y2, float z2,
           float x3, float y3, float z3, float x4, float y4, float z4) {
-  fill(c);
+  // La boîte de référence est grise, pour ne pas la confondre avec la boîte jouée.
+  fill(dessinReference ? color(170, 170, 170, 110) : c);
   beginShape(QUADS);
   vertex(x1, y1, z1);
   vertex(x2, y2, z2);
@@ -462,7 +494,18 @@ void dessinerHud() {
   text("ESPACE : lancer   N : tir suivant   R : nouvelle partie   souris : orbite   molette : zoom", 20, 25);
   text("Flèches : direction / élévation   W-S : puissance   J-L, I-K, U-O : point d'application",
     20, height - 90);
-  text("1 : cube   2 : planche   3 : barre", 20, height - 70);
+  text("1 : cube   2 : planche   3 : barre   |   C : comparaison   G : gyroscopique   M : ralenti   P : maths",
+    20, height - 70);
+  text("Comparaison : " + (comparaison ? "OUI" : "non")
+    + "   Gyroscopique : " + (gyroscopique ? "OUI" : "non")
+    + "   Vitesse : " + (echelleTemps == 1.0 ? "normale" : "ralenti x0,25"), 20, 190);
+  if (comparaison) {
+    fill(190);
+    text("Gris : référence, même force appliquée au centre de masse (pas de rotation)", 20, 210);
+  }
+  if (panneauMaths) {
+    dessinerPanneauMaths();
+  }
   text("Direction : " + nf(degrees(directionTir), 0, 0) + "°   élévation : "
     + nf(degrees(elevationTir), 0, 0) + "°   puissance : " + nf(puissance, 0, 0), 20, 50);
   text("Point d'application (repère de la boîte) : " + pointForceLocal, 20, 70);
@@ -502,6 +545,38 @@ void dessinerHud() {
   hint(ENABLE_DEPTH_TEST);
 }
 
+// Panneau pour l'oral : le quaternion d'orientation, la matrice de rotation
+// qui en est déduite (utilisée pour dessiner), et le tenseur d'inertie dans le monde.
+void dessinerPanneauMaths() {
+  Matrix3 r = boite.getOrientation().versMatrix3();
+  Matrix3 jm = boite.getTenseurInertieMonde();
+  float x = width - 360;
+  float y = 130;
+  fill(0, 0, 0, 150);
+  noStroke();
+  rect(x - 12, y - 22, 350, 270);
+  fill(255);
+  text("Quaternion q = [w, (x, y, z)]", x, y);
+  text(nf((float) boite.getOrientation().getW(), 1, 3) + "  ("
+    + nf((float) boite.getOrientation().getX(), 1, 3) + ", "
+    + nf((float) boite.getOrientation().getY(), 1, 3) + ", "
+    + nf((float) boite.getOrientation().getZ(), 1, 3) + ")", x, y + 20);
+  text("|q| = " + nf((float) boite.getOrientation().norme(), 1, 4), x, y + 40);
+  text("Matrice de rotation R(q)", x, y + 70);
+  for (int i = 0; i < 3; i++) {
+    text(ligneMatrice(r, i), x, y + 90 + 20 * i);
+  }
+  text("Tenseur d'inertie monde J = R Jloc R^T", x, y + 160);
+  for (int i = 0; i < 3; i++) {
+    text(ligneMatrice(jm, i), x, y + 180 + 20 * i);
+  }
+}
+
+String ligneMatrice(Matrix3 m, int i) {
+  return nf((float) m.get(i, 0), 1, 2) + "   " + nf((float) m.get(i, 1), 1, 2)
+    + "   " + nf((float) m.get(i, 2), 1, 2);
+}
+
 PVector vecteurVersPVector(Vecteur3D v) {
   return new PVector((float) v.getX(), (float) v.getY(), (float) v.getZ());
 }
@@ -513,6 +588,27 @@ void keyPressed() {
   }
   if (key == 'n' || key == 'N') {
     tirSuivant();
+    return;
+  }
+  if (key == 'c' || key == 'C') {
+    comparaison = !comparaison;
+    return;
+  }
+  if (key == 'g' || key == 'G') {
+    // Le terme gyroscopique se règle avant le tir, pour ne pas changer un vol en cours.
+    if (!lancee) {
+      gyroscopique = !gyroscopique;
+      boite.setTermeGyroscopique(gyroscopique);
+      boiteRef.setTermeGyroscopique(gyroscopique);
+    }
+    return;
+  }
+  if (key == 'm' || key == 'M') {
+    echelleTemps = echelleTemps == 1.0 ? 0.25 : 1.0;
+    return;
+  }
+  if (key == 'p' || key == 'P') {
+    panneauMaths = !panneauMaths;
     return;
   }
   if (key == ' ') {
