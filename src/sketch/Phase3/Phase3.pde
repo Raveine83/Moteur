@@ -57,6 +57,26 @@ float directionTir = 0;        // angle horizontal (rad), 0 = vers +x
 float elevationTir = 0.95;     // angle vers le haut (rad)
 float puissance = 4000;        // intensité de la force (px/s^2 pour une masse de 1)
 
+// ---------- JEU ----------
+// Cibles posées au sol : position (x, z), rayon et face de la boîte à
+// présenter au sol pour le bonus. Faces : 0 = verte (axe x), 1 = bleue (axe y),
+// 2 = rouge (axe z), peu importe le côté.
+final float[][] CIBLES = {
+  { 820, 0, 70, 2 },      // atteinte avec les réglages par défaut (cube)
+  { 620, -110, 60, 0 },
+  { 1000, 110, 70, 1 }
+};
+final String[] NOMS_FACES = { "verte", "bleue", "rouge" };
+final int[] COULEURS_FACES = { 0xFF50C85A, 0xFF5082F0, 0xFFE65050 };
+final int ESSAIS_PAR_PARTIE = 5;
+final int POINTS_MAX_CIBLE = 100;
+final int BONUS_FACE = 50;
+
+int score = 0;
+int essaisRestants = ESSAIS_PAR_PARTIE;
+boolean atterri = false;
+String message = "Règle le tir puis appuie sur ESPACE.";
+
 CorpsRigide boite;
 boolean lancee;
 double poussee;
@@ -106,8 +126,70 @@ void reinitialiser() {
     new Vecteur3D(width / 2.0 - 250, SOL - hauteur / 2 - 25, 0), masse, tenseur);
   boite.setDampingAngulaire(1.0);
   lancee = false;
+  atterri = false;
   poussee = 0;
   trace.clear();
+}
+
+// Nouvelle partie : score et essais remis à zéro.
+void nouvellePartie() {
+  score = 0;
+  essaisRestants = ESSAIS_PAR_PARTIE;
+  message = "Règle le tir puis appuie sur ESPACE.";
+  reinitialiser();
+}
+
+// Tir suivant : même partie, boîte remise au départ.
+void tirSuivant() {
+  if (essaisRestants > 0 && (!lancee || atterri)) {
+    reinitialiser();
+  }
+}
+
+// Face de la boîte tournée vers le sol : l'axe local dont la direction dans
+// le monde est la plus alignée avec la verticale (y).
+int faceAuSol() {
+  double meilleur = -1;
+  int axe = 0;
+  Vecteur3D[] axes = {
+    new Vecteur3D(1, 0, 0), new Vecteur3D(0, 1, 0), new Vecteur3D(0, 0, 1)
+  };
+  for (int i = 0; i < 3; i++) {
+    double alignement = Math.abs(boite.directionLocalVersMonde(axes[i]).getY());
+    if (alignement > meilleur) {
+      meilleur = alignement;
+      axe = i;
+    }
+  }
+  return axe;
+}
+
+// Appelé une fois, quand la boîte touche le sol : calcule le score.
+void atterrir() {
+  atterri = true;
+  double x = boite.getPosition().getX();
+  double z = boite.getPosition().getZ();
+  int face = faceAuSol();
+
+  int meilleurPoints = 0;
+  String detail = "Raté : aucune cible touchée.";
+  for (float[] c : CIBLES) {
+    double distance = Math.hypot(x - c[0], z - c[1]);
+    if (distance <= c[2]) {
+      int points = (int) Math.round(POINTS_MAX_CIBLE * (1 - distance / c[2]));
+      boolean bonus = face == (int) c[3];
+      if (bonus) {
+        points += BONUS_FACE;
+      }
+      if (points >= meilleurPoints) {
+        meilleurPoints = points;
+        detail = "Cible touchée : " + points + " points"
+          + (bonus ? " (bonus face " + NOMS_FACES[face] + ")" : " (face au sol : " + NOMS_FACES[face] + ")");
+      }
+    }
+  }
+  score += meilleurPoints;
+  message = detail;
 }
 
 // Force de lancement construite à partir de la direction, de l'élévation et
@@ -121,7 +203,9 @@ void recalculerForce() {
 }
 
 void lancer() {
-  if (!lancee) {
+  if (!lancee && essaisRestants > 0) {
+    essaisRestants--;
+    message = "En vol...";
     recalculerForce();
     lancee = true;
     poussee = DUREE_POUSSEE;
@@ -139,6 +223,7 @@ void draw() {
   lights();
 
   dessinerSol();
+  dessinerCibles();
   dessinerTrace();
   if (!lancee) {
     dessinerPrevision();
@@ -175,6 +260,9 @@ void avancerSimulation() {
   trace.add(vecteurVersPVector(boite.getPosition()));
   if (trace.size() > 900) {
     trace.remove(0);
+  }
+  if (enAttente() && !atterri) {
+    atterrir();
   }
 }
 
@@ -216,6 +304,24 @@ void dessinerSol() {
   }
   for (int k = -800; k <= 800; k += 100) {
     line(-1000, SOL, k, 2000, SOL, k);
+  }
+}
+
+// Disques posés au sol, de la couleur de la face demandée pour le bonus.
+void dessinerCibles() {
+  noStroke();
+  for (float[] c : CIBLES) {
+    fill(COULEURS_FACES[(int) c[3]], 200);
+    pushMatrix();
+    translate(c[0], SOL - 1, c[1]);
+    beginShape(TRIANGLE_FAN);
+    vertex(0, 0, 0);
+    for (int i = 0; i <= 32; i++) {
+      float angle = TWO_PI * i / 32;
+      vertex(c[2] * cos(angle), 0, c[2] * sin(angle));
+    }
+    endShape();
+    popMatrix();
   }
 }
 
@@ -353,7 +459,7 @@ void dessinerHud() {
   hint(DISABLE_DEPTH_TEST);
   fill(255);
   textSize(14);
-  text("ESPACE : lancer   R : réinitialiser   souris : orbite   molette : zoom", 20, 25);
+  text("ESPACE : lancer   N : tir suivant   R : nouvelle partie   souris : orbite   molette : zoom", 20, 25);
   text("Flèches : direction / élévation   W-S : puissance   J-L, I-K, U-O : point d'application",
     20, height - 90);
   text("1 : cube   2 : planche   3 : barre", 20, height - 70);
@@ -373,6 +479,22 @@ void dessinerHud() {
     + "   Jzz = " + nf((float) j.get(2, 2), 0, 0), 20, 150);
   text("Énergie cinétique = " + nf((float) boite.energieCinetique(), 0, 0)
     + "   |L| = " + nf((float) boite.momentCinetique().norme(), 0, 0), 20, 170);
+  // Jeu : score, essais, résultat du dernier tir.
+  textSize(20);
+  fill(255);
+  text("Score : " + score + "   Essais restants : " + essaisRestants, width - 380, 30);
+  textSize(14);
+  text(message, width - 380, 55);
+  if (essaisRestants == 0 && (atterri || !lancee)) {
+    fill(255, 230, 0);
+    textSize(24);
+    text("Partie terminée : " + score + " points. R pour rejouer.", width - 480, 90);
+    textSize(14);
+  }
+  // Légende des cibles : la couleur indique la face à présenter au sol.
+  fill(255);
+  text("Cibles : la couleur = face à présenter au sol pour le bonus (+" + BONUS_FACE + ")",
+    width - 520, height - 30);
   fill(255, 230, 0);
   text("Jaune : centre de masse", 20, height - 50);
   fill(255, 60, 60);
@@ -386,7 +508,11 @@ PVector vecteurVersPVector(Vecteur3D v) {
 
 void keyPressed() {
   if (key == 'r' || key == 'R') {
-    reinitialiser();
+    nouvellePartie();
+    return;
+  }
+  if (key == 'n' || key == 'N') {
+    tirSuivant();
     return;
   }
   if (key == ' ') {
@@ -394,7 +520,10 @@ void keyPressed() {
     return;
   }
   if (key >= '1' && key <= '3') {
-    choisirObjet(key - '1');
+    // Pas de changement d'objet pendant un vol.
+    if (!lancee || atterri) {
+      choisirObjet(key - '1');
+    }
     return;
   }
   // Les réglages ne changent plus une fois la boîte lancée.
