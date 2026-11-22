@@ -1,16 +1,18 @@
-# Moteur Physique — Jeu de tir balistique
+# Moteur physique — Jeu de tir de boîtes (phase 3)
 
-Projet de l'équipe **Groupe 2 - Sonic** — Phase #1 : moteur physique (particules et intégrateur).
+Projet de l’équipe **Sonic** (Groupe 2) — Phase #3 : corps rigides et rotation, cours 8INF935, UQAC.
 
 ## Contexte
 
-Cette phase du cours consiste à créer un moteur physique simple de gestion de particules, qui servira de fondation aux phases suivantes. Le projet contient :
+Cette phase spécialise le moteur physique des phases 1 et 2 par l’ajout de la **physique rotationnelle**. Le projet contient :
 
-- une classe `Vecteur3D` (norme, normalisation, addition, soustraction, produits scalaire/vectoriel, etc.) ;
-- une classe `Particule` avec un intégrateur d'Euler (`integrer(temps)`) qui met à jour la position et la vitesse à chaque frame, en tenant compte du frottement (damping) ;
-- un petit jeu de tir balistique en Processing qui exploite ce moteur : on choisit un projectile (balle, boulet, laser ou boule de feu), on tire sur des cibles, et on peut modifier la gravité et le frottement de l'air en direct.
+- `Quaternion` : orientation (produit de Hamilton, rotation `q p q*`, exponentiation, SLERP, intégration à partir de la vitesse angulaire) ;
+- `Matrix3` et `Matrix4` : matrices de rotation, tenseurs d’inertie et transformation affine (3×4) ;
+- `TenseursInertie` : tenseurs des solides usuels et théorème des axes parallèles ;
+- `CorpsRigide` : une `Particule` avec orientation, vitesse angulaire, accumulateur de couples et un intégrateur complet ;
+- un jeu de tir balistique en 3D avec Processing : on lance des boîtes en leur appliquant une force **hors de leur centre de masse**, pour les faire tourner. Le centre de masse et la rotation sont clairement visibles.
 
-Le moteur est écrit en Java (Maven, tests JUnit). Le jeu est un sketch Processing qui importe le moteur sous forme de jar.
+Le moteur est écrit en Java (Maven, tests JUnit). Le jeu est un sketch Processing (P3D) qui importe le moteur sous forme de jar. Les collisions ne sont pas gérées dans cette phase.
 
 ## Prérequis
 
@@ -26,9 +28,11 @@ Le moteur est écrit en Java (Maven, tests JUnit). Le jeu est un sketch Processi
    mvn package
    ```
 
-   Le jar est copié automatiquement dans `src/sketch/Jeu/code/game-engine.jar`. Ce fichier n'est pas versionné : il faut donc refaire cette étape après un `git clone` ou après une modification du moteur.
+   Le jar est copié automatiquement dans `src/sketch/Phase3/code/game-engine.jar`. Ce fichier n’est pas versionné : il faut refaire cette étape après un `git clone` ou après une modification du moteur.
 
-2. Ouvrir `src/sketch/Jeu/Jeu.pde` dans Processing, puis cliquer sur **Run**.
+2. Ouvrir `src/sketch/Phase3/Phase3.pde` dans Processing, puis cliquer sur **Run**.
+
+Dans le dossier de remise, on peut aussi lancer directement `Application/Phase3.exe` (garder tout le dossier `Application`, qui contient son propre Java).
 
 Pour lancer uniquement les tests unitaires : `mvn test`.
 
@@ -36,60 +40,62 @@ Pour lancer uniquement les tests unitaires : `mvn test`.
 
 | Action | Commande |
 |---|---|
-| Choisir le projectile | `1` Balle, `2` Boulet, `3` Laser, `4` Boule de feu |
-| Viser | Déplacer la souris (le canon suit le curseur) |
-| Tirer | Clic gauche |
-| Augmenter / diminuer le damping | Flèche haut / bas |
-| Augmenter / diminuer la gravité | Flèche droite / gauche |
+| Direction et élévation du tir | Flèches |
+| Puissance | `W` / `S` |
+| Point d’application de la force | `J` / `L`, `I` / `K`, `U` / `O` (axes x, y, z de la boîte) |
+| Lancer | `Espace` |
+| Tir suivant / nouvelle partie | `N` / `R` |
+| Choisir l’objet | `1` Cube, `2` Planche, `3` Barre |
+| Boîte de référence (force au centre de masse) | `C` |
+| Terme gyroscopique | `G` (avant le tir) |
+| Ralenti | `M` |
+| Panneau quaternion et matrices | `P` |
+| Caméra | Glisser la souris pour orbiter, molette pour zoomer |
 
-Le but est de toucher les 4 cibles (100 points chacune). Le message « VICTOIRE ! » s'affiche quand toutes sont touchées. Le HUD affiche en temps réel la durée de la dernière frame (`dt`), le score, le projectile sélectionné, le damping et la gravité.
+Le but est de poser la boîte sur les cibles : jusqu’à 100 points selon la distance, plus 50 points si la face au sol a la couleur de la cible. Une partie compte 5 essais.
 
-Les réglages de damping et de gravité s'appliquent aux **nouveaux** tirs uniquement : les projectiles déjà en vol gardent leurs valeurs.
+Sphère jaune : centre de masse. Point rouge : point d’application de la force. Axes rouge, vert, bleu : axes locaux x, y, z de la boîte. Ligne blanche : trajectoire prévue. Ligne jaune : trajectoire réelle.
 
 ## Comment ça fonctionne
 
 ### Structure du projet
 
 ```
-src/main/java/com/team/game/   Moteur (Java) : Vecteur3D, Particule
+src/main/java/com/team/game/   Moteur (Java) : Vecteur3D, Particule, Quaternion, Matrix3, Matrix4,
+                               TenseursInertie, CorpsRigide, ForceAuPoint, et le moteur des phases 1 et 2
 src/test/java/com/team/game/   Tests unitaires JUnit
-src/sketch/Jeu/                Jeu (Processing) : Jeu.pde + une classe par onglet
+src/sketch/Phase3/             Jeu de la phase 3 (Processing) : Phase3.pde
 pom.xml                        Build Maven (génère le jar du moteur)
 .github/workflows/ci.yml       CI : compilation, tests et livrable
 Docs/, Files/                  Diapositives et vidéo de démonstration
 ```
 
-### Le moteur
+### Le moteur rotationnel
 
-Chaque frame, `Particule.integrer(dt)` applique :
+À chaque pas de simulation (fixe, 1/240 s), `CorpsRigide.integrer(dt)` applique :
 
 ```
-position += vitesse * dt
-vitesse  += acceleration * dt
-vitesse  *= damping ^ dt
+a  = (somme des forces) / m              alpha = J⁻¹ · (somme des couples)
+position += vitesse * dt                 orientation = normaliser(q + ½ [0, ω] q dt)
+vitesse  += a * dt                       ω += alpha * dt
+vitesse  *= damping ^ dt                 ω *= dampingAngulaire ^ dt
 ```
 
-- `dt` est la durée réelle de la frame précédente, mesurée avec `millis()` dans `draw()`. Elle est appliquée à l'intégration de la frame courante.
-- Le damping est élevé à la puissance `dt` pour que le frottement ne dépende pas du nombre d'images par seconde. Une valeur proche de 1 donne un frottement négligeable.
-- La particule stocke l'inverse de la masse (`inverseMasse`), avec ses accesseurs `getInverseMasse` / `setInverseMasse`.
+- Une force appliquée en un point crée un couple `τ = r × F`, avec `r = point − centre de masse`. Les couples s’additionnent un à un (principe de d’Alembert).
+- `J⁻¹` du monde est recalculé à chaque pas : `J⁻¹ = R J⁻¹ₗₒc Rᵀ`, avec `R` la matrice de l’orientation.
+- Le quaternion est renormalisé à chaque pas pour éviter la dérive due à Euler explicite.
+- Le terme gyroscopique `−ω × (J ω)` est optionnel (désactivé par défaut, conforme au cours).
+- Le jeu dessine la boîte avec la matrice du moteur (`getTransformation()`, passée à `applyMatrix`).
 
-### Le jeu
-
-Les classes du jeu sont des onglets Processing dans `src/sketch/Jeu/` :
-
-| Fichier | Rôle |
-|---|---|
-| `Jeu.pde` | Boucle principale, calcul de `dt`, entrées clavier/souris, HUD, score |
-| `TypeProjectile.pde` | Paramètres d'un type de projectile : masse, vitesse initiale, couleur, taille |
-| `Projectile.pde` | Classe abstraite : encapsule une `Particule`, trajectoire, sortie d'écran, collision |
-| `Balle.pde`, `Boulet.pde`, `Laser.pde`, `BouleDeFeu.pde` | Sous-classes de `Projectile`, qui ne redéfinissent que le rendu |
-| `Cible.pde` | Cible à toucher |
-
-Au clic, la direction de tir est le vecteur du canon vers la souris, normalisé puis multiplié par la vitesse initiale du projectile choisi. Une `Particule` est créée avec la gravité comme accélération constante et le damping courant. Les unités sont des pixels (px, px/s, px/s²) et non des unités SI.
+Les unités sont des pixels (px, px/s, px/s²) et une masse conventionnelle, pas des unités SI.
 
 ### Tests
 
-`Vecteur3DTest` et `ParticuleTest` couvrent le moteur. Le code du sketch (`.pde`) n'est pas testé automatiquement : Processing le compile en une classe dérivée de `PApplet`, ce qui empêche de le tester avec JUnit directement.
+`QuaternionTest`, `Matrix3Test`, `Matrix4Test`, `TenseursInertieTest` et `CorpsRigideTest` couvrent la phase 3, dans une suite de 267 tests pour tout le moteur. Le code du sketch (`.pde`) n’est pas testé automatiquement : Processing le compile en une classe dérivée de `PApplet`, ce qui empêche de le tester avec JUnit directement.
+
+### Limites
+
+Euler explicite (dérive d’énergie possible, non mesurée), aucune collision entre corps rigides, sol approximatif, boîtes homogènes seulement.
 
 ### Intégration continue
 
