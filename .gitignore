@@ -5,3 +5,5 @@ release/
 *.iml
 .vscode/
 .DS_Store
+src/sketch/Phase4/code/
+src/sketch/Blob/code/
