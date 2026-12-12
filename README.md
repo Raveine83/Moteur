@@ -1,4 +1,32 @@
-# Moteur physique — Phase 3 : corps rigides et rotation
+# Moteur physique — Phase 4 et phases précédentes
+
+## Nouveau : moteur de corps rigides (phase 4)
+
+Le package `com.team.game.rigide` ajoute les corps rigides 3D, les matrices et
+quaternions, un octree utilisant des sphères englobantes, les contacts boîte-plan
+et boîte-boîte, et leur résolution itérative par impulsions avec rotation et friction.
+La partie gameplay de la phase 4 reste à intégrer par le membre de l'équipe qui en est responsable.
+
+Depuis ce dossier, avec **JDK 17 minimum** et Maven :
+
+```powershell
+mvn clean package
+java -cp target/game-engine-1.0.0.jar com.team.game.rigide.DemoRigide
+```
+
+La démonstration technique montre les collisions, les centres de masse, les contacts
+et l'octree. Commandes : **1/2** changer de scène, **P** pause, **R** recommencer,
+**O** afficher l'octree, **B** afficher les sphères englobantes.
+On peut aussi ouvrir `src/sketch/Phase4/Phase4.pde` dans Processing 4 après compilation.
+
+- [Guide d'intégration, conventions physiques et limites](Docs/Phase4-Moteur.md)
+- [Bilan et liste des fichiers créés ou modifiés](Docs/Phase4-Bilan.md)
+- [Journal technique de l'intervention](Docs/Phase4-Journal.md)
+
+Les commandes et les fonctionnalités ci-dessous concernent le jeu de la **phase 2**,
+qui reste accessible par `java -jar target/game-engine-1.0.0.jar`.
+
+## Documentation de la phase 2
 
 Projet de moteur physique en Java réalisé par l’équipe **Sonic**, dans le cadre du cours **8INF935** à l’UQAC.
 
