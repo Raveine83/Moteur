@@ -46,6 +46,16 @@ class OctreeTest {
         Vecteur3D c=arbre.getCellules().get(0).centre(); c.additionner(new Vecteur3D(10,0,0));
         assertEquals(0,arbre.getCellules().get(0).centre().getX(),1e-12);
     }
+    @Test void sphereCoupeeParUnPlanNEmpechePasLaSubdivision() {
+        // Des caisses au sol : le plan de découpe en hauteur les traverse toutes.
+        List<Box> boites=new ArrayList<>();
+        for (int x : new int[]{-8,8}) for (int z : new int[]{-8,8})
+            for (int i=0;i<3;i++) for (int j=0;j<2;j++) boites.add(boite(x+i*0.8,0,z+j*0.8,0.4));
+        Octree arbre=new Octree(); arbre.reconstruire(boites);
+        assertTrue(arbre.getCellules().stream().anyMatch(c -> c.profondeur()>1 && c.objets()>0));
+        assertEquals(0,arbre.getCellules().get(0).objets());
+        verifierPaires(boites);
+    }
     @Test void videEtCouplesStatiques() {
         Octree arbre=new Octree(); arbre.reconstruire(List.of()); assertTrue(arbre.getCellules().isEmpty());
         Box a=boite(0,0,0,1), b=boite(0,0,0,1);

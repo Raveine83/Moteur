@@ -12,6 +12,17 @@ class CorpsRigideTest {
         vecteur(new Vecteur3D(0.5,0,0),c.getPosition(),1e-12);
         c.integrer(0.5); assertEquals(1,c.getVitesse().getX(),1e-12);
     }
+    @Test void barreFrappeeLoinDuCentreResteStable() {
+        // Régression : sans borne, omega atteignait 78 rad/s puis divergeait jusqu'à une valeur non finie.
+        Box barre=Box.creer(new Vecteur3D(0,10,0),new Vecteur3D(0.9,0.15,0.15),3);
+        barre.getCorps().appliquerImpulsion(new Vecteur3D(31,23,0),barre.getCorps().getPosition().additionner(new Vecteur3D(0,0.15,0.15)));
+        assertTrue(barre.getCorps().getRotation().norme()<=barre.getCorps().getRotationMax()+1e-9);
+        for (int i=0;i<720;i++) {
+            barre.getCorps().ajouterForce(new Vecteur3D(0,-3*9.81,0)); barre.getCorps().integrer(1.0/240);
+            assertTrue(Double.isFinite(barre.getCorps().getRotation().norme()));
+            assertTrue(barre.getCorps().getRotation().norme()<=barre.getCorps().getRotationMax()+1e-9);
+        }
+    }
     @Test void forceDecentreeCreeUnCouple() {
         CorpsRigide c=new CorpsRigide();
         c.ajouterForceAuPoint(new Vecteur3D(0,2,0),new Vecteur3D(1,0,0)); c.integrer(0.5);

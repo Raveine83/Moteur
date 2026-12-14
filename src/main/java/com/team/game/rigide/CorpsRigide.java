@@ -9,6 +9,12 @@ public final class CorpsRigide {
     private Vecteur3D force=new Vecteur3D(), couple=new Vecteur3D();
     private Quaternion orientation=new Quaternion();
     private double inverseMasse=1, amortissement=1, amortissementAngulaire=1;
+    /**
+     * Borne de la vitesse angulaire (rad/s). Au-delà, l'intégration explicite du terme
+     * gyroscopique diverge (omega*dt trop grand) : une barre frappée loin de son centre
+     * atteignait 78 rad/s puis des valeurs non finies.
+     */
+    private double rotationMax=30;
     private Matrix3 inertieLocale=Matrix3.identite(), inverseInertieLocale=Matrix3.identite();
 
     public Vecteur3D getPosition() { return position.copie(); }
@@ -63,6 +69,13 @@ public final class CorpsRigide {
         if (inverseMasse==0) return;
         vitesse.additionner(impulsion.fois(inverseMasse));
         rotation.additionner(getInverseInertieMonde().transformer(point.moins(position).produitVectoriel(impulsion)));
+        limiterRotation();
+    }
+    public double getRotationMax() { return rotationMax; }
+    public void setRotationMax(double valeur) { rotationMax=Maths.positif(valeur); limiterRotation(); }
+    private void limiterRotation() {
+        double n=rotation.norme();
+        if (n>rotationMax) rotation=rotation.fois(rotationMax/n);
     }
     public void viderAccumulateurs() { force=new Vecteur3D(); couple=new Vecteur3D(); }
     /** Euler semi-implicite ; terme gyroscopique omega x (I omega) inclus. */
@@ -75,6 +88,7 @@ public final class CorpsRigide {
         Vecteur3D alpha=getInverseInertieMonde().transformer(couple.moins(rotation.produitVectoriel(moment)));
         vitesse.additionner(force.fois(inverseMasse*dt)).multiplierParUnScalaire(Math.pow(amortissement,dt));
         rotation.additionner(alpha.fois(dt)).multiplierParUnScalaire(Math.pow(amortissementAngulaire,dt));
+        limiterRotation();
         position.additionner(vitesse.fois(dt));
         orientation=orientation.integrer(rotation,dt);
         viderAccumulateurs();

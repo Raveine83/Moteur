@@ -103,6 +103,9 @@
                                 <mkdir dir="${project.basedir}/src/sketch/Jeu/code"/>
                                 <mkdir dir="${project.basedir}/src/sketch/Blob/code"/>
                                 <mkdir dir="${project.basedir}/src/sketch/Phase4/code"/>
+                                <mkdir dir="${project.basedir}/src/sketch/Phase4Jeu/code"/>
+                                <copy file="${project.build.directory}/original-${project.build.finalName}.jar"
+                                      tofile="${project.basedir}/src/sketch/Phase4Jeu/code/game-engine.jar" overwrite="true"/>
                                 <copy file="${project.build.directory}/original-${project.build.finalName}.jar"
                                       tofile="${project.basedir}/src/sketch/Phase4/code/game-engine.jar" overwrite="true"/>
 

@@ -3,11 +3,16 @@ package com.team.game.rigide;
 import com.team.game.Vecteur3D;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
- * Octree reconstruit à chaque détection. Une sphère n'appartient qu'à un nœud :
- * si elle coupe une frontière, elle reste dans le parent. Une requête parcourt
- * tous les nœuds intersectés, ce qui préserve les contacts aux frontières.
+ * Octree reconstruit à chaque détection. Une sphère est rangée dans toutes les
+ * feuilles qu'elle touche : une caisse à cheval sur un plan de découpe n'empêche
+ * donc pas la subdivision. Une paire vue dans plusieurs feuilles n'est rendue
+ * qu'une fois. Un nœud n'est découpé que s'il contient plus de sphères que sa
+ * capacité parmi celles qui ne sont assez petites devant ses enfants, ce qui borne
+ * le nombre de copies.
  */
 public final class Octree {
     public record Paire(Box a, Box b) { }
@@ -50,29 +55,26 @@ public final class Octree {
         racine=new Noeud(centre,h,0);
         for (Entree e : entrees) inserer(racine,e);
     }
-    private int enfantContenant(Noeud n, Sphere s) {
-        int indice=0; Vecteur3D d=s.getCentre().moins(n.centre); double r=s.getRayon();
-        for (int i=0;i<3;i++) {
-            double v=Maths.composante(d,i);
-            if (v-r>=0) indice|=1<<i;
-            else if (v+r>0) return -1;
-        }
-        return indice;
-    }
     private void subdiviser(Noeud n) {
         n.enfants=new Noeud[8]; double h=n.demiTaille/2;
         for (int i=0;i<8;i++) n.enfants[i]=new Noeud(n.centre.copie().additionner(
                 new Vecteur3D((i&1)==0?-h:h,(i&2)==0?-h:h,(i&4)==0?-h:h)),h,n.profondeur+1);
         List<Entree> anciennes=new ArrayList<>(n.entrees); n.entrees.clear();
-        for (Entree e : anciennes) inserer(n,e);
+        for (Entree e : anciennes) repartir(n,e);
+    }
+    private void repartir(Noeud n, Entree e) {
+        for (Noeud enfant : n.enfants) if (intersecte(enfant,e.sphere)) inserer(enfant,e);
     }
     private void inserer(Noeud n, Entree e) {
-        if (n.enfants!=null) {
-            int i=enfantContenant(n,e.sphere);
-            if (i>=0) { inserer(n.enfants[i],e); return; }
-        }
+        if (n.enfants!=null) { repartir(n,e); return; }
         n.entrees.add(e);
-        if (n.enfants==null && n.entrees.size()>capacite && n.profondeur<profondeurMax) subdiviser(n);
+        if (n.entrees.size()>capacite && n.profondeur<profondeurMax && assezDePetites(n)) subdiviser(n);
+    }
+    /** Sous cette taille, les copies coûteraient plus qu'elles ne rapportent : un enfant doit mesurer au moins un rayon. */
+    private boolean assezDePetites(Noeud n) {
+        int nombre=0;
+        for (Entree e : n.entrees) if (e.sphere.getRayon()<=n.demiTaille) nombre++;
+        return nombre>capacite;
     }
     private boolean intersecte(Noeud n, Sphere s) {
         Vecteur3D d=s.getCentre().moins(n.centre); double distance2=0;
@@ -82,18 +84,23 @@ public final class Octree {
         }
         return distance2<=s.getRayon()*s.getRayon()+1e-12;
     }
-    private void chercher(Noeud n, Entree e, List<Paire> resultat) {
-        if (!intersecte(n,e.sphere)) return;
-        for (Entree autre : n.entrees) {
-            if (autre.index<=e.index || autre.boite.getCorps()==e.boite.getCorps()) continue;
-            if (autre.boite.getCorps().getInverseMasse()==0 && e.boite.getCorps().getInverseMasse()==0) continue;
-            if (e.sphere.chevauche(autre.sphere)) resultat.add(new Paire(e.boite,autre.boite));
+    /** Teste les paires de chaque feuille ; l'ensemble trié élimine les doublons. */
+    private void chercher(Noeud n, Set<Long> vues) {
+        if (n.enfants!=null) { for (Noeud enfant : n.enfants) chercher(enfant,vues); return; }
+        for (int i=0;i<n.entrees.size();i++) for (int j=i+1;j<n.entrees.size();j++) {
+            Entree a=n.entrees.get(i), b=n.entrees.get(j);
+            if (a.index>b.index) { Entree t=a; a=b; b=t; }
+            if (a.boite.getCorps()==b.boite.getCorps()) continue;
+            if (a.boite.getCorps().getInverseMasse()==0 && b.boite.getCorps().getInverseMasse()==0) continue;
+            if (a.sphere.chevauche(b.sphere)) vues.add((long)a.index*entrees.size()+b.index);
         }
-        if (n.enfants!=null) for (Noeud enfant : n.enfants) chercher(enfant,e,resultat);
     }
     public List<Paire> pairesPotentielles() {
-        List<Paire> resultat=new ArrayList<>();
-        if (racine!=null) for (Entree e : entrees) chercher(racine,e,resultat);
+        Set<Long> vues=new TreeSet<>();
+        if (racine!=null) chercher(racine,vues);
+        List<Paire> resultat=new ArrayList<>(vues.size());
+        for (long cle : vues) resultat.add(new Paire(entrees.get((int)(cle/entrees.size())).boite,
+                entrees.get((int)(cle%entrees.size())).boite));
         return List.copyOf(resultat);
     }
     public List<Cellule> getCellules() {
