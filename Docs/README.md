@@ -91,11 +91,7 @@ Démonstration technique du moteur (touches 1 et 2 pour les scènes, P, R, O, B)
 java -cp target/game-engine-1.0.0.jar com.team.game.rigide.DemoRigide
 ```
 
-Jeu de blob de la phase 2 :
-
-```powershell
-java -jar target/game-engine-1.0.0.jar
-```
+Le jar ne contient pas de point de lancement : c'est uniquement le moteur. Les jeux se lancent avec Processing.
 
 Les sketches `Jeu` et `Blob` se lancent comme `Phase4Jeu`. Le sketch `Phase3` est conservé à titre d'archive : la compilation Maven ne copie plus le jar dans son dossier.
 
